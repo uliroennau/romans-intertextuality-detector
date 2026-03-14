@@ -1,0 +1,77 @@
+# =============================================
+# NT Intertextuality Detector — .gitignore
+# =============================================
+
+# ----- Python -----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+lib/
+lib64/
+wheels/
+
+# ----- Virtual environments -----
+.venv/
+venv/
+ENV/
+env/
+.env
+env.bak/
+venv.bak/
+
+# ----- Data files -----
+# Verse JSON files are large and may contain copyrighted text
+data/raw/romans_esv.json
+data/raw/ot_esv.json
+# Ground truth may contain transcribed scholarly data
+data/raw/ground_truth.json
+
+# Generated embeddings are large binary files (regenerate with build_embeddings.py)
+data/processed/*.npy
+
+# ----- Model cache -----
+# sentence-transformers downloads model weights here
+.cache/
+models/
+*.bin
+*.pt
+*.pth
+*.safetensors
+
+# ----- Jupyter -----
+.ipynb_checkpoints/
+notebooks/.ipynb_checkpoints/
+
+# ----- IDE / Editor -----
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+
+# ----- Testing -----
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ----- Logs -----
+*.log
+logs/
+
+# ----- Misc -----
+*.tmp
+*.bak
+*.swp

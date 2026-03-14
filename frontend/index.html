@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NT Intertextuality Detector — Romans</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <header>
+    <h1>NT Intertextuality Detector</h1>
+    <p class="subtitle">
+      Discover Old Testament quotations, allusions, and echoes within the book of Romans
+    </p>
+  </header>
+
+  <main>
+
+    <section class="search-section">
+      <div class="search-card">
+        <label for="verse-ref">Romans Verse Reference</label>
+        <div class="search-row">
+          <input
+            type="text"
+            id="verse-ref"
+            placeholder="e.g. Romans 3:10"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="top-k-group">
+            <label for="top-k" class="inline-label">Results</label>
+            <input
+              type="number"
+              id="top-k"
+              value="10"
+              min="1"
+              max="50"
+              title="Number of OT results to return"
+            />
+          </div>
+          <button id="search-btn" onclick="doSearch()">Search</button>
+        </div>
+        <p class="hint">
+          Try <code>Romans 1:17</code> · <code>Romans 3:10</code> · <code>Romans 9:33</code> · <code>Romans 11:26</code>
+        </p>
+      </div>
+    </section>
+
+    <section id="status-section" class="status-section hidden">
+      <p id="status-message"></p>
+    </section>
+
+    <section id="results-section" class="results-section hidden">
+      <div class="results-header">
+        <h2 id="results-heading"></h2>
+        <span id="results-count" class="results-count"></span>
+      </div>
+      <div id="results-container"></div>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>
+      NT Intertextuality Detector &mdash;
+      Powered by <a href="https://www.sbert.net/" target="_blank" rel="noopener">sentence-transformers</a>
+      and <a href="https://github.com/facebookresearch/faiss" target="_blank" rel="noopener">FAISS</a>
+    </p>
+  </footer>
+
+  <script src="app.js"></script>
+
+</body>
+</html>
