@@ -8,16 +8,16 @@ Endpoints:
   POST /search  — Accepts a Romans verse reference, runs the detection pipeline,
                   and returns a ranked list of OT allusion candidates.
 
-The IntertextualityPipeline is initialized once at server startup from the
-pre-built OT verse data and embeddings. If those files are not present, the
-/search endpoint will return HTTP 503 until the data is populated.
+The IntertextualityPipeline is initialized in a background thread at server
+startup so that the heavy model/embedding load does not block Render's health
+check. /search returns HTTP 503 until the pipeline is ready (usually 1-3 min).
 
 To start the server:
     uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 """
 
 import os
-import sys
+import threading
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -40,8 +40,6 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Allow all origins for local frontend development.
-# TODO: Restrict allow_origins to your deployment domain before going to production.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -50,69 +48,79 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global pipeline instance — initialized at startup, None if data is missing.
+# Global pipeline instance — None until background loading completes.
 pipeline = None
 romans_verses = None
 
 # Resolve paths relative to the project root (one level above the api/ directory)
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_FRONTEND_DIR = os.path.join(_PROJECT_ROOT, "frontend")
 OT_VERSES_PATH = os.path.join(_PROJECT_ROOT, "data", "raw", "ot_esv.json")
 OT_EMBEDDINGS_PATH = os.path.join(_PROJECT_ROOT, "data", "processed", "ot_embeddings.npy")
 ROMANS_VERSES_PATH = os.path.join(_PROJECT_ROOT, "data", "raw", "romans_esv.json")
 
 
-@app.on_event("startup")
-async def startup_event():
+def _load_pipeline():
     """
-    Load verse data and initialize the IntertextualityPipeline when the server starts.
-
-    If required files are missing, the pipeline is not loaded and a warning is printed.
-    The /health endpoint will still respond, but /search will return HTTP 503.
+    Load data files, embedding model, and initialize the pipeline.
+    Runs in a background daemon thread so server startup is not blocked.
+    Writes to the global `pipeline` and `romans_verses` once ready.
     """
-    global pipeline
-    global romans_verses
+    global pipeline, romans_verses
 
-    # Point sentence-transformers at the pre-cached model directory.
-    # The build step downloads the model there; without this the runtime would
-    # attempt a fresh download from HuggingFace and likely fail or time out.
+    # Point sentence-transformers at the pre-cached model directory built
+    # during the Render build step. Without this, it would attempt a fresh
+    # download from HuggingFace on every cold start.
     model_cache_dir = os.path.join(_PROJECT_ROOT, ".model_cache")
     os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", model_cache_dir)
-    print(f"Model cache directory: {model_cache_dir} (exists: {os.path.exists(model_cache_dir)})")
+    print(f"[pipeline] model cache: {model_cache_dir} (exists: {os.path.exists(model_cache_dir)})")
 
     missing = []
-    if not os.path.exists(OT_VERSES_PATH):
-        missing.append(OT_VERSES_PATH)
-    if not os.path.exists(OT_EMBEDDINGS_PATH):
-        missing.append(OT_EMBEDDINGS_PATH)
-    if not os.path.exists(ROMANS_VERSES_PATH):
-        missing.append(ROMANS_VERSES_PATH)
+    for path in [OT_VERSES_PATH, OT_EMBEDDINGS_PATH, ROMANS_VERSES_PATH]:
+        if not os.path.exists(path):
+            missing.append(path)
 
     if missing:
-        print("WARNING: The following required files are missing:")
-        for path in missing:
-            print(f"  - {path}")
-        print("Pipeline not loaded. Run scripts/fetch_data.py and scripts/build_embeddings.py first.")
+        print("[pipeline] WARNING — required files missing:")
+        for p in missing:
+            print(f"  - {p}")
+        print("[pipeline] Pipeline not loaded. /search will return 503.")
         return
 
     try:
-        print("Loading verse data...")
+        print("[pipeline] Loading verse data...")
         ot_verses = load_verses(OT_VERSES_PATH)
-        romans_verses = load_verses(ROMANS_VERSES_PATH)
+        _romans = load_verses(ROMANS_VERSES_PATH)
 
-        print("Loading embeddings and initializing pipeline...")
+        print("[pipeline] Loading embedding model and OT embeddings...")
         embedder = Embedder()
         ot_embeddings = embedder.load_embeddings(OT_EMBEDDINGS_PATH)
 
-        pipeline = IntertextualityPipeline(
+        _pipeline = IntertextualityPipeline(
             ot_verses=ot_verses,
             ot_embeddings=ot_embeddings,
             embedder=embedder,
         )
 
-        print(f"Startup complete. Romans corpus: {len(romans_verses)} verses.")
+        # Assign globals atomically after full construction
+        romans_verses = _romans
+        pipeline = _pipeline
+        print(f"[pipeline] Ready. Romans corpus: {len(romans_verses)} verses.")
+
     except Exception as exc:
-        print(f"ERROR during pipeline initialization: {type(exc).__name__}: {exc}")
-        print("Pipeline not loaded. /search will return HTTP 503.")
+        print(f"[pipeline] ERROR: {type(exc).__name__}: {exc}")
+        print("[pipeline] Pipeline not loaded. /search will return 503.")
+
+
+@app.on_event("startup")
+async def startup_event():
+    """
+    Kick off pipeline loading in a background thread and return immediately.
+    This prevents blocking Render's health check during the slow model load.
+    """
+    print("Starting pipeline loader in background thread...")
+    thread = threading.Thread(target=_load_pipeline, daemon=True, name="pipeline-loader")
+    thread.start()
 
 
 @app.get("/")
@@ -123,15 +131,9 @@ async def serve_index():
 
 @app.get("/health")
 async def health():
-    """
-    Health check endpoint.
-
-    Returns:
-        dict: {"status": "ok"} if the server is running.
-              Also reports whether the pipeline is loaded.
-    """
-    pipeline_status = "loaded" if pipeline is not None else "not loaded (missing data)"
-    return {"status": "ok", "pipeline": pipeline_status}
+    """Health check. Also reports whether the pipeline has finished loading."""
+    status = "ready" if pipeline is not None else "loading (retry in ~60s)"
+    return {"status": "ok", "pipeline": status}
 
 
 @app.post("/search", response_model=SearchResponse)
@@ -139,31 +141,17 @@ async def search(request: SearchRequest):
     """
     Detect Old Testament intertextuality for a given Romans verse reference.
 
-    Looks up the verse text from the loaded Romans corpus, runs it through
-    the three-stage detection pipeline, and returns ranked OT candidates.
-
-    Parameters:
-        request (SearchRequest): JSON body with verse_ref and optional top_k.
-
-    Returns:
-        SearchResponse: Romans reference, ranked list of AllusionResult objects,
-                        and the count of results returned.
-
-    Raises:
-        HTTPException 503: If the pipeline has not been initialized (data files missing).
-        HTTPException 404: If the given verse_ref is not found in the Romans corpus.
+    Returns HTTP 503 while the pipeline is still loading after a cold start.
     """
     if pipeline is None:
         raise HTTPException(
             status_code=503,
             detail=(
-                "Pipeline not initialized. "
-                "Populate data files and restart the server. "
-                "See data/README.md and scripts/fetch_data.py for instructions."
+                "Pipeline is still loading — please wait about 60 seconds "
+                "after a cold start and try again."
             ),
         )
 
-    # Look up the verse text from the loaded Romans corpus
     verse_text = None
     for verse in romans_verses:
         ref = f"{verse['book']} {verse['chapter']}:{verse['verse']}"
@@ -176,36 +164,32 @@ async def search(request: SearchRequest):
             status_code=404,
             detail=(
                 f"Verse reference '{request.verse_ref}' not found in the Romans corpus. "
-                "Check that the reference uses the format 'Romans chapter:verse', "
-                "e.g. 'Romans 3:10'."
+                "Use the format 'Romans chapter:verse', e.g. 'Romans 3:10'."
             ),
         )
 
     raw_results = pipeline.run(verse_text, top_k=request.top_k)
 
-    allusion_results = []
-    for item in raw_results:
-        result = AllusionResult(
+    allusion_results = [
+        AllusionResult(
             ot_ref=item["ot_ref"],
             ot_text=item["ot_text"],
             tier=item["tier"],
             semantic_score=item["semantic_score"],
             lexical_score=item["lexical_score"],
         )
-        allusion_results.append(result)
+        for item in raw_results
+    ]
 
-    response = SearchResponse(
+    return SearchResponse(
         romans_ref=request.verse_ref,
         romans_text=verse_text,
         results=allusion_results,
         count=len(allusion_results),
     )
 
-    return response
 
-
-# Serve the frontend at the root URL.
-# This must come AFTER all API route definitions so that /health and /search
-# are matched first by FastAPI before the static file catch-all.
-_FRONTEND_DIR = os.path.join(_PROJECT_ROOT, "frontend")
+# Serve frontend static assets (style.css, app.js).
+# The explicit GET "/" route above handles index.html directly.
+# This mount must come AFTER all API routes.
 app.mount("/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend")
