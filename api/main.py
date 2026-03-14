@@ -107,6 +107,12 @@ async def startup_event():
     print(f"Startup complete. Romans corpus: {len(romans_verses)} verses.")
 
 
+@app.get("/")
+async def serve_index():
+    """Serve the frontend HTML at the root URL."""
+    return FileResponse(os.path.join(_FRONTEND_DIR, "index.html"))
+
+
 @app.get("/health")
 async def health():
     """
