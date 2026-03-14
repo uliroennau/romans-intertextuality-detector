@@ -54,10 +54,10 @@ class IntertextualityPipeline:
         self.ot_verses = ot_verses
         self.ot_embeddings = ot_embeddings
 
-        if embedder is None:
-            self.embedder = Embedder()
-        else:
-            self.embedder = embedder
+        # embedder is optional — only needed if run() is called without a
+        # pre-computed query_embedding. At production runtime we pass the
+        # pre-computed embedding directly to avoid loading the ~400 MB model.
+        self.embedder = embedder
 
         if classifier is None:
             # TODO: Load a pre-trained classifier from disk once training data is available.
@@ -78,7 +78,7 @@ class IntertextualityPipeline:
 
         print(f"Pipeline ready. OT corpus size: {len(ot_verses)} verses.")
 
-    def run(self, romans_verse_text, top_k=10):
+    def run(self, romans_verse_text, top_k=10, query_embedding=None):
         """
         Run the full intertextuality detection pipeline for a given Romans verse.
 
@@ -132,10 +132,14 @@ class IntertextualityPipeline:
             ref_to_idx[ref] = i
 
         # ----- Stage 2: Semantic retrieval via FAISS -----
-        # Strip KJV editorial annotations and citation formulae before embedding
-        # so the model matches on Paul's actual quotation content, not framing language.
         query_text_clean = strip_kjv_annotations(romans_verse_text)
-        query_embedding = self.embedder.embed([query_text_clean])[0]
+        if query_embedding is None:
+            if self.embedder is None:
+                raise RuntimeError(
+                    "No query_embedding provided and no Embedder available. "
+                    "Pass a pre-computed query_embedding or initialize the pipeline with an Embedder."
+                )
+            query_embedding = self.embedder.embed([query_text_clean])[0]
         # Retrieve a large candidate pool (top 100) so that reranking has enough
         # material; quotation targets can appear beyond top-20 in semantic ranking.
         semantic_candidate_count = max(100, top_k * 5)

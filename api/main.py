@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse
 
 from api.schemas import SearchRequest, SearchResponse, AllusionResult
 from src.data_loader import load_verses
-from src.embedder import Embedder
+from src.embedder import Embedder  # used only for load_embeddings(); no model is loaded at runtime
 from src.pipeline import IntertextualityPipeline
 
 
@@ -48,9 +48,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global pipeline instance — None until background loading completes.
+# Global state — None until background loading completes.
 pipeline = None
 romans_verses = None
+romans_embeddings = None   # pre-computed; shape (433, 768)
+romans_ref_to_idx = {}     # "Romans 3:10" -> row index in romans_embeddings
 
 # Resolve paths relative to the project root (one level above the api/ directory)
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,25 +60,26 @@ _FRONTEND_DIR = os.path.join(_PROJECT_ROOT, "frontend")
 OT_VERSES_PATH = os.path.join(_PROJECT_ROOT, "data", "raw", "ot_esv.json")
 OT_EMBEDDINGS_PATH = os.path.join(_PROJECT_ROOT, "data", "processed", "ot_embeddings.npy")
 ROMANS_VERSES_PATH = os.path.join(_PROJECT_ROOT, "data", "raw", "romans_esv.json")
+ROMANS_EMBEDDINGS_PATH = os.path.join(_PROJECT_ROOT, "data", "processed", "romans_embeddings.npy")
 
 
 def _load_pipeline():
     """
-    Load data files, embedding model, and initialize the pipeline.
-    Runs in a background daemon thread so server startup is not blocked.
-    Writes to the global `pipeline` and `romans_verses` once ready.
-    """
-    global pipeline, romans_verses
+    Load data files and initialize the pipeline — NO model download required.
 
-    # Point sentence-transformers at the pre-cached model directory built
-    # during the Render build step. Without this, it would attempt a fresh
-    # download from HuggingFace on every cold start.
-    model_cache_dir = os.path.join(_PROJECT_ROOT, ".model_cache")
-    os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", model_cache_dir)
-    print(f"[pipeline] model cache: {model_cache_dir} (exists: {os.path.exists(model_cache_dir)})")
+    Query embeddings for Romans verses are pre-computed and stored in
+    data/processed/romans_embeddings.npy, so the ~400 MB sentence-transformers
+    model is never loaded at runtime. This keeps memory usage well within
+    Render's free-tier limit (~512 MB).
+
+    Runs in a background daemon thread so server startup is not blocked.
+    """
+    global pipeline, romans_verses, romans_embeddings, romans_ref_to_idx
+
+    import numpy as np
 
     missing = []
-    for path in [OT_VERSES_PATH, OT_EMBEDDINGS_PATH, ROMANS_VERSES_PATH]:
+    for path in [OT_VERSES_PATH, OT_EMBEDDINGS_PATH, ROMANS_VERSES_PATH, ROMANS_EMBEDDINGS_PATH]:
         if not os.path.exists(path):
             missing.append(path)
 
@@ -92,23 +95,36 @@ def _load_pipeline():
         ot_verses = load_verses(OT_VERSES_PATH)
         _romans = load_verses(ROMANS_VERSES_PATH)
 
-        print("[pipeline] Loading embedding model and OT embeddings...")
-        embedder = Embedder()
+        print("[pipeline] Loading OT embeddings (no model download needed)...")
+        embedder = Embedder.__new__(Embedder)   # create without calling __init__
         ot_embeddings = embedder.load_embeddings(OT_EMBEDDINGS_PATH)
+
+        print("[pipeline] Loading pre-computed Romans embeddings...")
+        _romans_embeddings = np.load(ROMANS_EMBEDDINGS_PATH)
+
+        # Build ref -> row-index lookup for fast query embedding retrieval
+        _ref_to_idx = {}
+        for i, verse in enumerate(_romans):
+            ref = f"{verse['book']} {verse['chapter']}:{verse['verse']}"
+            _ref_to_idx[ref] = i
 
         _pipeline = IntertextualityPipeline(
             ot_verses=ot_verses,
             ot_embeddings=ot_embeddings,
-            embedder=embedder,
+            embedder=None,  # no model needed — we pass query_embedding directly
         )
 
         # Assign globals atomically after full construction
+        romans_embeddings = _romans_embeddings
+        romans_ref_to_idx = _ref_to_idx
         romans_verses = _romans
         pipeline = _pipeline
         print(f"[pipeline] Ready. Romans corpus: {len(romans_verses)} verses.")
 
     except Exception as exc:
+        import traceback
         print(f"[pipeline] ERROR: {type(exc).__name__}: {exc}")
+        traceback.print_exc()
         print("[pipeline] Pipeline not loaded. /search will return 503.")
 
 
@@ -152,14 +168,8 @@ async def search(request: SearchRequest):
             ),
         )
 
-    verse_text = None
-    for verse in romans_verses:
-        ref = f"{verse['book']} {verse['chapter']}:{verse['verse']}"
-        if ref == request.verse_ref:
-            verse_text = verse["text"]
-            break
-
-    if verse_text is None:
+    verse_idx = romans_ref_to_idx.get(request.verse_ref)
+    if verse_idx is None:
         raise HTTPException(
             status_code=404,
             detail=(
@@ -168,7 +178,11 @@ async def search(request: SearchRequest):
             ),
         )
 
-    raw_results = pipeline.run(verse_text, top_k=request.top_k)
+    verse = romans_verses[verse_idx]
+    verse_text = verse["text"]
+    query_embedding = romans_embeddings[verse_idx]
+
+    raw_results = pipeline.run(verse_text, top_k=request.top_k, query_embedding=query_embedding)
 
     allusion_results = [
         AllusionResult(
