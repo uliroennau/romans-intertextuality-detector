@@ -8,7 +8,7 @@
  * No frameworks — plain vanilla JavaScript only.
  */
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = "";
 
 /**
  * Main search handler. Called when the Search button is clicked.

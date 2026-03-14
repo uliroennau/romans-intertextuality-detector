@@ -21,6 +21,8 @@ import sys
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from api.schemas import SearchRequest, SearchResponse, AllusionResult
 from src.data_loader import load_verses
@@ -186,3 +188,10 @@ async def search(request: SearchRequest):
     )
 
     return response
+
+
+# Serve the frontend at the root URL.
+# This must come AFTER all API route definitions so that /health and /search
+# are matched first by FastAPI before the static file catch-all.
+_FRONTEND_DIR = os.path.join(_PROJECT_ROOT, "frontend")
+app.mount("/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend")
