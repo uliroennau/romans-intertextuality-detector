@@ -16,8 +16,11 @@ import numpy as np
 from src.matcher import find_lexical_matches, build_idf_table, idf_weighted_overlap_score
 from src.retriever import FAISSRetriever
 from src.classifier import TierClassifier, build_features
-from src.embedder import Embedder
 from src.preprocessor import get_verse_id, strip_kjv_annotations
+
+# Embedder is NOT imported here — that would pull in sentence_transformers/torch
+# at module load time, exhausting memory on Render's free tier (512 MB).
+# The embedder parameter to __init__ is optional; production always passes None.
 
 
 class IntertextualityPipeline:
@@ -54,9 +57,9 @@ class IntertextualityPipeline:
         self.ot_verses = ot_verses
         self.ot_embeddings = ot_embeddings
 
-        # embedder is optional — only needed if run() is called without a
-        # pre-computed query_embedding. At production runtime we pass the
-        # pre-computed embedding directly to avoid loading the ~400 MB model.
+        # embedder is optional. At production runtime embedder=None is passed
+        # and query_embedding is provided directly to run(), so the model is
+        # never loaded. Locally, pass an initialized Embedder instance.
         self.embedder = embedder
 
         if classifier is None:

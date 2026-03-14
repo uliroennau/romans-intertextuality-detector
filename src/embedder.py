@@ -10,8 +10,11 @@ multilingual input (useful for future Greek text support) and produces
 """
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
+# sentence_transformers (and torch) are imported lazily inside __init__ so that
+# importing this module does NOT load PyTorch. On Render's free tier (512 MB RAM)
+# torch alone exhausts memory before the server can start.
+# Production runtime never calls Embedder() — it uses pre-computed .npy files.
 
 # Default model. Multilingual so it can handle Greek input in future iterations.
 # TODO: Evaluate other models (e.g. all-mpnet-base-v2 for English-only, or a
@@ -37,6 +40,10 @@ class Embedder:
                               sentence-transformers model. Defaults to
                               paraphrase-multilingual-mpnet-base-v2.
         """
+        # Lazy import: torch is only pulled into memory when Embedder() is actually
+        # instantiated (i.e. locally via scripts/), not at module import time.
+        from sentence_transformers import SentenceTransformer  # noqa: PLC0415
+
         self.model_name = model_name
         print(f"Loading embedding model: {model_name}")
         self.model = SentenceTransformer(model_name)

@@ -24,9 +24,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
+import numpy as np
+
 from api.schemas import SearchRequest, SearchResponse, AllusionResult
 from src.data_loader import load_verses
-from src.embedder import Embedder  # used only for load_embeddings(); no model is loaded at runtime
 from src.pipeline import IntertextualityPipeline
 
 
@@ -76,8 +77,6 @@ def _load_pipeline():
     """
     global pipeline, romans_verses, romans_embeddings, romans_ref_to_idx
 
-    import numpy as np
-
     missing = []
     for path in [OT_VERSES_PATH, OT_EMBEDDINGS_PATH, ROMANS_VERSES_PATH, ROMANS_EMBEDDINGS_PATH]:
         if not os.path.exists(path):
@@ -95,9 +94,9 @@ def _load_pipeline():
         ot_verses = load_verses(OT_VERSES_PATH)
         _romans = load_verses(ROMANS_VERSES_PATH)
 
-        print("[pipeline] Loading OT embeddings (no model download needed)...")
-        embedder = Embedder.__new__(Embedder)   # create without calling __init__
-        ot_embeddings = embedder.load_embeddings(OT_EMBEDDINGS_PATH)
+        print("[pipeline] Loading OT embeddings...")
+        ot_embeddings = np.load(OT_EMBEDDINGS_PATH)
+        print(f"[pipeline] OT embeddings loaded: shape={ot_embeddings.shape}")
 
         print("[pipeline] Loading pre-computed Romans embeddings...")
         _romans_embeddings = np.load(ROMANS_EMBEDDINGS_PATH)

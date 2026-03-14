@@ -1,9 +1,10 @@
 # NT Intertextuality Detector — production dependencies
 # Install with: pip install -r requirements.txt
 # Requires Python 3.11+
-
-# Embeddings
-sentence-transformers==3.3.1
+#
+# NOTE: sentence-transformers / torch are NOT included here.
+# All verse embeddings are pre-computed and committed to the repo as .npy files.
+# The model is only needed locally (in requirements-dev.txt) to regenerate them.
 
 # API framework
 fastapi==0.115.6
