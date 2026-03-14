@@ -1,0 +1,14 @@
+# NT Intertextuality Detector — development dependencies
+# Install with: pip install -r requirements.txt -r requirements-dev.txt
+
+# Testing
+pytest==8.3.4
+httpx==0.28.1
+
+# Jupyter notebooks
+jupyter==1.1.1
+ipykernel==6.29.5
+
+# Data handling extras (used by scripts and notebooks)
+pandas==2.2.3
+tqdm==4.67.1

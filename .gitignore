@@ -37,7 +37,9 @@ data/raw/ot_esv.json
 # Ground truth may contain transcribed scholarly data
 data/raw/ground_truth.json
 
-# Generated embeddings are large binary files (regenerate with build_embeddings.py)
+# Generated embeddings are large binary files (~71 MB).
+# Commit them explicitly when deploying (git add -f data/processed/ot_embeddings.npy)
+# or regenerate on the server with scripts/build_embeddings.py from the dev branch.
 data/processed/*.npy
 
 # ----- Model cache -----
