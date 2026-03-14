@@ -68,12 +68,16 @@ async def startup_event():
 
     If required files are missing, the pipeline is not loaded and a warning is printed.
     The /health endpoint will still respond, but /search will return HTTP 503.
-
-    TODO: Populate data/raw/ot_esv.json and run scripts/build_embeddings.py
-          before starting the server for the first time.
     """
     global pipeline
     global romans_verses
+
+    # Point sentence-transformers at the pre-cached model directory.
+    # The build step downloads the model there; without this the runtime would
+    # attempt a fresh download from HuggingFace and likely fail or time out.
+    model_cache_dir = os.path.join(_PROJECT_ROOT, ".model_cache")
+    os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", model_cache_dir)
+    print(f"Model cache directory: {model_cache_dir} (exists: {os.path.exists(model_cache_dir)})")
 
     missing = []
     if not os.path.exists(OT_VERSES_PATH):
@@ -90,21 +94,25 @@ async def startup_event():
         print("Pipeline not loaded. Run scripts/fetch_data.py and scripts/build_embeddings.py first.")
         return
 
-    print("Loading verse data...")
-    ot_verses = load_verses(OT_VERSES_PATH)
-    romans_verses = load_verses(ROMANS_VERSES_PATH)
+    try:
+        print("Loading verse data...")
+        ot_verses = load_verses(OT_VERSES_PATH)
+        romans_verses = load_verses(ROMANS_VERSES_PATH)
 
-    print("Loading embeddings and initializing pipeline...")
-    embedder = Embedder()
-    ot_embeddings = embedder.load_embeddings(OT_EMBEDDINGS_PATH)
+        print("Loading embeddings and initializing pipeline...")
+        embedder = Embedder()
+        ot_embeddings = embedder.load_embeddings(OT_EMBEDDINGS_PATH)
 
-    pipeline = IntertextualityPipeline(
-        ot_verses=ot_verses,
-        ot_embeddings=ot_embeddings,
-        embedder=embedder,
-    )
+        pipeline = IntertextualityPipeline(
+            ot_verses=ot_verses,
+            ot_embeddings=ot_embeddings,
+            embedder=embedder,
+        )
 
-    print(f"Startup complete. Romans corpus: {len(romans_verses)} verses.")
+        print(f"Startup complete. Romans corpus: {len(romans_verses)} verses.")
+    except Exception as exc:
+        print(f"ERROR during pipeline initialization: {type(exc).__name__}: {exc}")
+        print("Pipeline not loaded. /search will return HTTP 503.")
 
 
 @app.get("/")
